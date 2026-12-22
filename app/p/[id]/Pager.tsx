@@ -1,20 +1,55 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { browserSupabase } from "@/lib/supabase-browser";
-import type { Order } from "@/lib/types";
+import type { PublicOrder } from "@/lib/types";
+
+// "ask": dá para pedir; "install": iPhone fora da tela de início; "none": navegador sem suporte
+type PushState = "checking" | "ask" | "on" | "install" | "denied" | "failed" | "none";
+
+function pushSupport(): PushState {
+  if ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window) {
+    return Notification.permission === "denied" ? "denied" : "ask";
+  }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return ios ? "install" : "none";
+}
+
+function keyBytes(base64url: string) {
+  const raw = atob(base64url.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function subscribePush(id: string) {
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const res = await fetch("/api/push-key");
+  if (!res.ok) throw new Error("chave indisponível");
+  const key = keyBytes((await res.json()).key);
+  let sub = await reg.pushManager.getSubscription();
+  // Inscrição feita com outra chave nunca receberia nossos avisos
+  const old = sub?.options.applicationServerKey;
+  if (sub && old && new Uint8Array(old).join() !== key.join()) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const saved = await fetch(`/api/pager/${id}/subscribe`, { method: "POST", body: JSON.stringify(sub) });
+  if (!saved.ok) throw new Error("inscrição recusada");
+}
 
 const VIBRATION = [400, 150, 400, 150, 800];
 
 type WakeLockSentinelLike = { release: () => Promise<void> };
 
-export default function Pager({ initial, storeName }: { initial: Order; storeName: string }) {
-  const [order, setOrder] = useState<Order>(initial);
+export default function Pager({ initial, storeName }: { initial: PublicOrder; storeName: string }) {
+  const [order, setOrder] = useState<PublicOrder>(initial);
   const [armed, setArmed] = useState(false);
   const [alerting, setAlerting] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   const wakeLock = useRef<WakeLockSentinelLike | null>(null);
   const loop = useRef<ReturnType<typeof setInterval> | null>(null);
-  const prevStatus = useRef(initial.status);
+  const lastCall = useRef(initial.called_at);
+  const [push, setPush] = useState<PushState>("checking");
 
   const beep = useCallback(() => {
     const ctx = audio.current;
@@ -64,30 +99,52 @@ export default function Pager({ initial, storeName }: { initial: Order; storeNam
 
   // Ativar aviso: o toque do cliente libera som e vibração no navegador
   async function arm() {
+    // O pedido de permissão precisa sair direto do toque, antes de qualquer espera
+    const permission = push === "ask" ? Notification.requestPermission() : null;
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     audio.current = audio.current ?? new Ctx();
     await audio.current.resume();
     // Toque curto para confirmar que o som funciona
     beep();
     if ("vibrate" in navigator) navigator.vibrate(150);
-    await requestWakeLock();
     setArmed(true);
+    requestWakeLock();
+    const answer = await permission;
+    if (answer === "granted") await enablePush();
+    else if (answer === "denied") setPush("denied");
   }
 
+  const enablePush = useCallback(async () => {
+    try {
+      await subscribePush(initial.id);
+      setPush("on");
+    } catch (e) {
+      console.error("push", e);
+      setPush("failed");
+    }
+  }, [initial.id]);
+
+  // Quem já permitiu em um pedido anterior não precisa permitir de novo
+  useEffect(() => {
+    const support = pushSupport();
+    setPush(support);
+    if (support === "ask" && Notification.permission === "granted" && initial.status !== "delivered") enablePush();
+  }, [enablePush, initial.status]);
+
   const refresh = useCallback(async () => {
-    const { data } = await browserSupabase().from("orders").select("*").eq("id", initial.id).maybeSingle();
-    if (data) setOrder(data as Order);
+    try {
+      const res = await fetch(`/api/pager/${initial.id}`, { cache: "no-store" });
+      if (res.ok) setOrder((await res.json()).order);
+    } catch {
+      // sem internet: tenta de novo na próxima checagem
+    }
   }, [initial.id]);
 
   // Tempo real + checagem a cada 5 s, caso a conexão em tempo real caia
   useEffect(() => {
     const channel = browserSupabase()
       .channel(`order-${initial.id}`)
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "orders", filter: `id=eq.${initial.id}` },
-        (payload) => setOrder(payload.new as Order)
-      )
+      .on("broadcast", { event: "changed" }, refresh)
       .subscribe();
     const poll = setInterval(refresh, 5000);
     const onVisible = () => {
@@ -104,13 +161,13 @@ export default function Pager({ initial, storeName }: { initial: Order; storeNam
     };
   }, [initial.id, refresh, armed, requestWakeLock]);
 
-  // Dispara o aviso quando o pedido passa para "pronto"
+  // Dispara o aviso quando o pedido fica pronto e a cada "Chamar de novo"
   useEffect(() => {
-    const was = prevStatus.current;
-    prevStatus.current = order.status;
-    if (order.status === "ready" && was !== "ready") startAlert();
+    const called = order.called_at !== lastCall.current;
+    lastCall.current = order.called_at;
+    if (order.status === "ready" && called) startAlert();
     if (order.status !== "ready") stopAlert();
-  }, [order.status, startAlert, stopAlert]);
+  }, [order.status, order.called_at, startAlert, stopAlert]);
 
   // Pisca o título da aba enquanto toca
   useEffect(() => {
@@ -159,8 +216,27 @@ export default function Pager({ initial, storeName }: { initial: Order; storeNam
               </>
             ) : (
               <p className="tip muted">
-                Aviso ativado. Deixe esta página aberta e o volume ligado. No iPhone o celular não vibra pela página, então
-                o aviso é por som e pela tela piscando.
+                {push === "on"
+                  ? "Aviso ativado. Pode bloquear a tela: a notificação chega quando o pedido ficar pronto."
+                  : "Aviso ativado. Deixe esta página aberta e o volume ligado."}
+              </p>
+            )}
+            {armed && push === "denied" && (
+              <p className="tip muted">
+                As notificações estão bloqueadas neste navegador. Para ser avisado com a tela bloqueada, libere nas
+                configurações dele.
+              </p>
+            )}
+            {armed && push === "failed" && (
+              <p className="tip muted">
+                Não foi possível ativar a notificação.{" "}
+                <button className="secondary" onClick={enablePush}>Tentar de novo</button>
+              </p>
+            )}
+            {push === "install" && (
+              <p className="tip muted">
+                No iPhone, para ser avisado com a tela bloqueada: toque em Compartilhar, depois em “Adicionar à Tela de
+                Início”. Abra “Meu pedido” pelo ícone novo e toque em “Ativar aviso”.
               </p>
             )}
           </>

@@ -19,6 +19,7 @@ function time(iso: string) {
 
 export default function Counter() {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [today, setToday] = useState("");
   const [number, setNumber] = useState("");
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,8 +32,10 @@ export default function Counter() {
     const res = await fetch("/api/orders", { cache: "no-store" });
     if (res.status === 401) return location.reload();
     const json = await res.json();
-    if (res.ok) setOrders(json.orders);
-    else setError(json.error ?? "Erro ao carregar pedidos");
+    if (res.ok) {
+      setOrders(json.orders);
+      setToday(json.today);
+    } else setError(json.error ?? "Erro ao carregar pedidos");
   }, []);
 
   useEffect(() => {
@@ -62,8 +65,9 @@ export default function Counter() {
     setQrFor(json.order);
   }
 
-  async function setStatus(order: Order, status: OrderStatus) {
-    const res = await fetch(`/api/orders/${order.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+  async function update(order: Order, change: { status: OrderStatus } | { call: true }) {
+    setError("");
+    const res = await fetch(`/api/orders/${order.id}`, { method: "PATCH", body: JSON.stringify(change) });
     const json = await res.json();
     if (!res.ok) return setError(json.error ?? "Erro ao atualizar");
     setOrders((list) => list.map((o) => (o.id === order.id ? json.order : o)));
@@ -75,14 +79,16 @@ export default function Counter() {
   }
 
   const stats = useMemo(() => {
-    const done = orders.filter((o) => o.ready_at);
+    const start = today ? new Date(today).getTime() : 0;
+    const fromToday = orders.filter((o) => new Date(o.created_at).getTime() >= start);
+    const done = fromToday.filter((o) => o.ready_at);
     const avg = done.length ? done.reduce((s, o) => s + minutes(o.created_at, o.ready_at!), 0) / done.length : null;
     return {
-      total: orders.length,
+      total: fromToday.length,
       waiting: orders.filter((o) => o.status !== "delivered").length,
       avg,
     };
-  }, [orders]);
+  }, [orders, today]);
 
   const visible = orders.filter((o) => showDelivered || o.status !== "delivered");
 
@@ -131,19 +137,21 @@ export default function Counter() {
               <div className="muted" style={{ fontSize: ".9rem", marginTop: 4 }}>
                 {o.label ? `${o.label} · ` : ""}criado às {time(o.created_at)}
                 {o.ready_at ? ` · pronto às ${time(o.ready_at)}` : ""}
+                {o.ready_at && o.called_at && o.called_at !== o.ready_at ? ` · chamado de novo às ${time(o.called_at)}` : ""}
               </div>
             </div>
             <div className="row">
               {o.status === "preparing" && (
                 <>
                   <button className="secondary" onClick={() => { setQrImg(""); setQrFor(o); }}>QR</button>
-                  <button className="ready" onClick={() => setStatus(o, "ready")}>Pronto</button>
+                  <button className="ready" onClick={() => update(o, { status: "ready" })}>Pronto</button>
                 </>
               )}
               {o.status === "ready" && (
                 <>
-                  <button className="secondary" onClick={() => setStatus(o, "preparing")}>Desfazer</button>
-                  <button onClick={() => setStatus(o, "delivered")}>Entregue</button>
+                  <button className="secondary" onClick={() => update(o, { status: "preparing" })}>Desfazer</button>
+                  <button className="ready" onClick={() => update(o, { call: true })}>Chamar de novo</button>
+                  <button onClick={() => update(o, { status: "delivered" })}>Entregue</button>
                 </>
               )}
             </div>
