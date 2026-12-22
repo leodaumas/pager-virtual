@@ -20,6 +20,10 @@ drop policy if exists "orders are readable" on public.orders;
 create policy "orders are readable" on public.orders
   for select to anon, authenticated using (true);
 
+-- Projetos novos do Supabase não expõem tabelas novas à Data API sem GRANT explícito
+grant select on public.orders to anon, authenticated;
+grant select, insert, update, delete on public.orders to service_role;
+
 -- Liga o tempo real para a tabela
 do $$
 begin

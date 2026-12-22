@@ -18,7 +18,9 @@ Stack: Next.js na **Vercel**, banco e tempo real no **Supabase**. O **Resend**
 
 1. **Supabase** (supabase.com, plano grátis): crie um projeto (região São Paulo).
    Em *SQL Editor*, cole e rode `supabase/migrations/0001_orders.sql`.
-   Em *Project Settings > API*, copie a URL, a chave `anon` e a `service_role`.
+   Em *Project Settings > API Keys*, copie a chave **publishable** (`sb_publishable_...`)
+   e a **secret** (`sb_secret_...`). A URL do projeto fica em *Project Settings > Data API*.
+   (As chaves antigas `anon` e `service_role` também funcionam.)
 2. **GitHub**: suba esta pasta para um repositório privado.
 3. **Vercel** (vercel.com, plano Hobby): *Add New > Project*, importe o repositório e
    preencha as variáveis de `.env.example`:
