@@ -28,6 +28,7 @@ Stack: Next.js na **Vercel**, banco e tempo real no **Supabase**. O **Resend**
    preencha as variáveis de `.env.example`:
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
    - `COUNTER_PIN` (PIN do balcão) e `NEXT_PUBLIC_STORE_NAME` (nome da loja)
+   Em *Settings > Git*, confira se o projeto está ligado a este repositório: cada mudança na `main` é publicada sozinha.
 4. Abra `https://<seu-app>.vercel.app/balcao`, crie um pedido e leia o QR com o celular.
 
 ## Rodar no computador
