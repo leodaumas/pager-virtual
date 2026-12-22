@@ -2,7 +2,8 @@
 
 O atendente cria o pedido no balcão e mostra um QR code. O cliente lê com a câmera,
 toca em **Ativar aviso**, e a página dele vibra (Android), toca e pisca quando o
-pedido é marcado como **Pronto**. Não precisa instalar app.
+pedido é marcado como **Pronto**. Se o cliente permitir notificações, o aviso chega mesmo
+com a tela bloqueada. Não precisa instalar app.
 
 Stack: Next.js na **Vercel**, banco e tempo real no **Supabase**. O **Resend**
 (e-mail) entra na próxima etapa.
@@ -10,14 +11,15 @@ Stack: Next.js na **Vercel**, banco e tempo real no **Supabase**. O **Resend**
 ## Telas
 
 - `/balcao`: entra com PIN, cria pedido (número automático ou digitado), mostra o QR,
-  marca Pronto / Entregue, e mostra pedidos do dia e tempo médio de preparo.
+  marca Pronto / Entregue, chama o cliente de novo, e mostra pedidos do dia e tempo médio de preparo.
 - `/p/<id>`: página do cliente, aberta pelo QR. Atualiza em tempo real e confere a
   cada 5 segundos caso a conexão caia.
 
 ## Colocar no ar
 
 1. **Supabase** (supabase.com, plano grátis): crie um projeto (região São Paulo).
-   Em *SQL Editor*, cole e rode `supabase/migrations/0001_orders.sql`.
+   Em *SQL Editor*, cole e rode, em ordem, os arquivos de `supabase/migrations`.
+   (Para atualizar uma instalação antiga: rode o `0002`, publique a versão nova do app e só então rode o `0003`.)
    Em *Project Settings > API Keys*, copie a chave **publishable** (`sb_publishable_...`)
    e a **secret** (`sb_secret_...`). A URL do projeto fica em *Project Settings > Data API*.
    (As chaves antigas `anon` e `service_role` também funcionam.)
@@ -41,14 +43,18 @@ migração e mostra as chaves.
 
 ## Limitações conhecidas
 
-- O cliente precisa deixar a página aberta. Se bloquear a tela, o aviso aparece ao
-  voltar, mas o som só toca com a página na frente.
-- No iPhone o Safari não vibra pela página: o aviso é som e tela piscando.
+- Sem permitir notificações, o cliente precisa deixar a página aberta.
+- No iPhone, a notificação só funciona se o cliente adicionar a página à Tela de Início e abrir por lá.
+  Esse ícone abre aquele pedido; para um pedido novo é preciso adicionar de novo.
+- O PIN bloqueia por 15 minutos depois de 10 tentativas da mesma rede. Use um PIN de 6 dígitos ou mais.
+- Pedidos abertos ficam no balcão por até 24 horas.
+- As chaves de notificação são criadas sozinhas na tabela `push_keys`. Não apague essa linha.
 - Um PIN por loja, uma loja por instalação. Contas de loja (login com e-mail) vêm depois.
-- A leitura de pedidos é pública pelo id (UUID). Escritas só passam pelo servidor.
+- Quem tem o link do QR vê aquele pedido. Leitura e escrita só passam pelo servidor.
 
 ## Próximos passos
 
-- Aviso por e-mail (Resend) e notificação push no Android
+- Integração com PDV
+- Aviso por e-mail (Resend)
 - WhatsApp e SMS
 - Várias lojas com cadastro e login

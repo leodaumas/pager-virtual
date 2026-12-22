@@ -9,16 +9,21 @@ function startOfToday() {
   return new Date(now.getTime() + 3 * 3600_000).toISOString();
 }
 
-// Pedidos de hoje, para a tela do balcão
+// Um pedido aberto continua no balcão por até 24 h, mesmo depois da meia-noite
+const OPEN_HOURS = 24;
+
+// Pedidos de hoje e os que ainda estão abertos, para a tela do balcão
 export async function GET() {
   if (!(await isCounter())) return NextResponse.json({ error: "não autorizado" }, { status: 401 });
+  const today = startOfToday();
+  const openSince = new Date(Date.now() - OPEN_HOURS * 3600_000).toISOString();
   const { data, error } = await serverSupabase()
     .from("orders")
     .select("*")
-    .gte("created_at", startOfToday())
+    .or(`created_at.gte."${today}",and(status.neq.delivered,created_at.gte."${openSince}")`)
     .order("created_at", { ascending: false });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ orders: data });
+  return NextResponse.json({ orders: data, today });
 }
 
 // Cria um pedido. Sem número, usa o próximo do dia.

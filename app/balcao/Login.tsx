@@ -13,7 +13,7 @@ export default function Login() {
     const res = await fetch("/api/login", { method: "POST", body: JSON.stringify({ pin }) });
     setBusy(false);
     if (res.ok) location.reload();
-    else setError("PIN incorreto");
+    else setError((await res.json().catch(() => null))?.error ?? "Não foi possível entrar. Tente de novo.");
   }
 
   return (
